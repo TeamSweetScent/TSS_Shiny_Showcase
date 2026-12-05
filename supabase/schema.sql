@@ -9,7 +9,7 @@ create table if not exists public.shiny_submissions (
   trainer text not null check (length(btrim(trainer)) between 1 and 80),
   encounters integer check (encounters > 0),
   location text not null check (length(btrim(location)) between 1 and 120),
-  method text not null check (method in ('5× horde', '3× horde', 'Single encounter', 'Egg', 'Fossil', 'Fishing', 'Other')),
+  method text not null check (method in ('5× horde', '3× horde', 'Single encounter', 'Swarm', 'Egg', 'Fossil', 'Fishing', 'Other')),
   date date not null,
   nature text not null check (nature in (
     'Adamant', 'Bashful', 'Bold', 'Brave', 'Calm', 'Careful', 'Docile', 'Gentle', 'Hardy',
