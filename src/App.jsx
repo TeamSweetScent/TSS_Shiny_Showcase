@@ -1,8 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   BookOpen,
   Check,
   ChevronDown,
@@ -36,8 +35,8 @@ const REGIONS = [
   { name: "Sinnoh", start: 387, end: 493 },
   { name: "Unova", start: 494, end: 649 },
 ];
-const METHODS = ["5× horde", "3× horde", "Fishing", "Single encounter", "Fossil", "Egg", "Other"];
-const RARITY_ORDER = ["Egg", "Fossil", "Single encounter", "Fishing", "3× horde", "5× horde", "Other"];
+const METHODS = ["5× horde", "3× horde", "Fishing", "Single encounter", "Swarm", "Fossil", "Egg", "Other"];
+const RARITY_ORDER = ["Egg", "Fossil", "Swarm", "Single encounter", "Fishing", "3× horde", "5× horde", "Other"];
 function compareShinies(a, b, sortOrder) {
   const dateOrder = (a.date ?? "").localeCompare(b.date ?? "");
   const newestFirst = -dateOrder || a.pokemon.localeCompare(b.pokemon);
@@ -88,8 +87,6 @@ const POKEMON_NAME_OVERRIDES = {
   "porygon-z": "Porygon-Z",
   flabebe: "Flabébé",
 };
-const CONFIGURED_GITHUB_REPO_URL = import.meta.env.VITE_GITHUB_REPO_URL?.replace(/\/+$/, "");
-const GITHUB_REPO_URL = CONFIGURED_GITHUB_REPO_URL || "https://github.com/";
 const POKEMON_API_URL = `https://pokeapi.co/api/v2/pokemon-species?limit=${DEX_SIZE}`;
 const VIEW_LABELS = {
   team: "Team collectie",
@@ -139,6 +136,7 @@ const EN_TRANSLATIONS = {
   "Alle methodes": "All methods",
   "Fishing": "Fishing",
   "Single encounter": "Single encounter",
+  "Swarm": "Swarm",
   "Fossil": "Fossil",
   "Egg": "Egg",
   "Other": "Other",
@@ -179,17 +177,14 @@ const EN_TRANSLATIONS = {
   "gefaald": "failed",
   "gevangen": "caught",
   "Gefaalde ontmoetingen": "Failed encounters",
-  "Gefaalde ontmoetingen verschijnen oranje in de Pokédex en tellen niet mee als gevangen.": "Failed encounters appear in orange in the Pokédex and do not count as caught.",
+  "Gefaalde ontmoetingen verschijnen rood in de Pokédex en tellen niet mee als gevangen.": "Failed encounters appear in red in the Pokédex and do not count as caught.",
   "Ontmoetingen laden of verwijderen mislukt: {error}": "Could not load or delete encounters: {error}",
   "Geen gefaalde ontmoetingen": "No failed encounters",
   "Kies hierboven \"Gefaald\" in het invoerformulier.": "Choose \"Failed\" in the form above.",
   "Pokémon uit PokéAPI (Gen I–V)": "Pokémon from PokéAPI (Gen I–V)",
   "Pokémonlijst laden uit PokéAPI…": "Loading Pokémon list from PokéAPI…",
-  "Kies een suggestie; het Pokémon-ID wordt automatisch ingevuld.": "Choose a suggestion; the Pokémon ID is filled automatically.",
   "Pokémonlijst laden mislukt: {error}": "Could not load Pokémon list: {error}",
   "Opnieuw proberen": "Try again",
-  "Pokémon-ID": "Pokémon ID",
-  "Automatisch": "Automatic",
   "Lid met account": "Team member account",
   "Selecteer een teamlid": "Select a team member",
   "Teamleden met een account laden…": "Loading team accounts…",
@@ -414,6 +409,106 @@ function PokemonSprite({ id, name, className, loading }) {
   );
 }
 
+function DexSilhouette({ id }) {
+  const [unavailable, setUnavailable] = useState(false);
+
+  if (unavailable) return <span className="dex-placeholder"><Sparkles size={17} /></span>;
+
+  return (
+    <img
+      className="dex-silhouette"
+      src={spriteUrl(id)}
+      alt=""
+      loading="lazy"
+      onError={() => {
+        console.warn(`Pokédex-sprite #${id} kon niet worden geladen.`);
+        setUnavailable(true);
+      }}
+    />
+  );
+}
+
+function shuffleItems(items) {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const randomIndex = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[randomIndex]] = [shuffled[randomIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+function BackgroundPokemon({ shinies, shellRef }) {
+  const [pageSize, setPageSize] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return undefined;
+
+    const updateSize = () => {
+      const width = shell.clientWidth;
+      const height = shell.scrollHeight;
+      setPageSize((current) => (
+        current.width === width && current.height === height ? current : { width, height }
+      ));
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, [shellRef]);
+
+  const spriteCount = Math.min(64, Math.max(16, Math.ceil(pageSize.height / 120)));
+  const pokemon = useMemo(() => {
+    const unique = [...new Map(
+      shinies
+        .filter((entry) => Number.isInteger(entry.pokemonId))
+        .map((entry) => [entry.pokemonId, entry]),
+    ).values()];
+
+    const selected = [];
+    while (unique.length && selected.length < spriteCount) {
+      const batch = shuffleItems(unique);
+      selected.push(...batch.slice(0, spriteCount - selected.length));
+    }
+    return selected;
+  }, [shinies, spriteCount]);
+  const positionedPokemon = useMemo(() => {
+    if (!pageSize.width || !pageSize.height || !pokemon.length) return [];
+
+    const columns = Math.max(1, Math.ceil(Math.sqrt((pokemon.length * pageSize.width) / pageSize.height)));
+    const rows = Math.ceil(pokemon.length / columns);
+    const cells = shuffleItems(
+      Array.from({ length: rows * columns }, (_, index) => ({
+        row: Math.floor(index / columns),
+        column: index % columns,
+      })),
+    ).slice(0, pokemon.length);
+
+    return cells.map(({ row, column }, index) => ({
+      entry: pokemon[index],
+      top: `${((row + .35 + Math.random() * .3) / rows) * 100}%`,
+      left: `${((column + .35 + Math.random() * .3) / columns) * 100}%`,
+    }));
+  }, [pageSize, pokemon]);
+
+  if (!positionedPokemon.length) return null;
+
+  return (
+    <div className="background-sprites" aria-hidden="true">
+      {positionedPokemon.map(({ entry, top, left }, index) => (
+        <img
+          key={`${entry.pokemonId}-${index}`}
+          className="background-sprite"
+          src={spriteUrl(entry.pokemonId)}
+          alt=""
+          loading="lazy"
+          style={{ top, left }}
+        />
+      ))}
+    </div>
+  );
+}
+
 function formatNumber(number, locale = "nl-NL") {
   return new Intl.NumberFormat(locale).format(number);
 }
@@ -441,12 +536,6 @@ function formatDate(date, locale = "nl-NL") {
   );
 }
 
-function getLocalDate() {
-  const date = new Date();
-  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-  return date.toISOString().slice(0, 10);
-}
-
 function createEmptySubmission() {
   return {
     pokemon: "",
@@ -456,7 +545,7 @@ function createEmptySubmission() {
     encounters: "",
     location: "",
     method: METHODS[0],
-    date: getLocalDate(),
+    date: "",
     nature: "",
     ivs: Object.fromEntries(IV_STATS.map(({ key }) => [key, ""])),
   };
@@ -551,6 +640,7 @@ function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("tss-language") === "en" ? "en" : "nl");
   const t = useMemo(() => createTranslator(language), [language]);
   const [view, setView] = useState("team");
+  const appShellRef = useRef(null);
   const [selectedHunter, setSelectedHunter] = useState("");
   const [hunterReturnView, setHunterReturnView] = useState("team");
   const [search, setSearch] = useState("");
@@ -583,13 +673,7 @@ function App() {
     () =>
       allShinies
         .filter((entry) => methodFilter === "Alle methodes" || entry.method === methodFilter)
-        .filter((entry) => `${entry.pokemon} ${entry.location}`.toLowerCase().includes(search.toLowerCase()))
-        .sort((a, b) => {
-          const aOrder = RARITY_ORDER.indexOf(a.method);
-          const bOrder = RARITY_ORDER.indexOf(b.method);
-          const methodOrder = (aOrder < 0 ? RARITY_ORDER.length : aOrder) - (bOrder < 0 ? RARITY_ORDER.length : bOrder);
-          return methodOrder || b.date.localeCompare(a.date);
-        }),
+        .filter((entry) => `${entry.pokemon} ${entry.location}`.toLowerCase().includes(search.toLowerCase())),
     [allShinies, methodFilter, search],
   );
   const totalEncounters = formatEncounterTotal(allShinies, t.locale);
@@ -719,10 +803,10 @@ function App() {
 
   return (
     <LanguageContext.Provider value={t}>
-      <div className="app-shell">
+      <div className="app-shell" ref={appShellRef}>
+        <BackgroundPokemon shinies={allShinies} shellRef={appShellRef} />
         <header className="topbar">
           <button className="brand" type="button" onClick={() => navigate("team")} aria-label={t("Team Sweetscent start")}>
-            <span className="brand-mark"><Sparkles size={19} strokeWidth={2.2} /></span>
             <span className="brand-copy"><strong>TEAM SWEETSCENT</strong></span>
           </button>
           <button className="mobile-menu" type="button" aria-label={t("Menu")} onClick={() => setMenuOpen(!menuOpen)}>
@@ -736,9 +820,6 @@ function App() {
             ))}
           </nav>
           <div className="header-actions">
-            <a className="join-link" href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-              GitHub <ArrowUpRight size={15} />
-            </a>
             <button
               className="language-switch"
               type="button"
@@ -835,10 +916,14 @@ function CollectionView({
   approvedLoading,
 }) {
   const t = useT();
-  const [sortOrder, setSortOrder] = useState("pokemon-id-asc");
+  const [sortOrder, setSortOrder] = useState("rarity");
   const latestShiny = useMemo(
     () => shinies.reduce((latest, entry) => !latest || entry.date > latest.date ? entry : latest, null),
     [shinies],
+  );
+  const sortedShinies = useMemo(
+    () => [...allFiltered].sort((a, b) => compareShinies(a, b, sortOrder)),
+    [allFiltered, sortOrder],
   );
   const groupedShinies = useMemo(
     () =>
@@ -847,17 +932,14 @@ function CollectionView({
           const trainerKey = trainer.trim().toLowerCase();
           return {
             trainer,
-            entries: allFiltered.filter((entry) => entry.trainer.trim().toLowerCase() === trainerKey),
+            entries: sortedShinies.filter((entry) => entry.trainer.trim().toLowerCase() === trainerKey),
             hasShinies: shinies.some((entry) => entry.trainer.trim().toLowerCase() === trainerKey),
           };
         })
         .filter((group) => group.entries.length > 0 || !group.hasShinies)
-        .sort((a, b) => b.entries.length - a.entries.length || a.trainer.localeCompare(b.trainer)),
-    [members, allFiltered, shinies],
-  );
-  const sortedShinies = useMemo(
-    () => [...allFiltered].sort((a, b) => compareShinies(a, b, sortOrder)),
-    [allFiltered, sortOrder],
+        .sort((a, b) => (sortOrder === "trainer-asc" ? 0 : b.entries.length - a.entries.length)
+          || a.trainer.localeCompare(b.trainer)),
+    [members, sortedShinies, shinies, sortOrder],
   );
   function renderSpriteTile(entry, showTrainer = false) {
     return (
@@ -881,16 +963,18 @@ function CollectionView({
 
       {mode === "sprites" && latestShiny && (
         <section className="latest-shiny" aria-label={t("Meest recente shiny")}>
-          <PokemonSprite
-            id={latestShiny.pokemonId}
-            name={`Shiny ${latestShiny.pokemon}`}
-            className="latest-shiny-sprite"
-          />
+          <div className="latest-shiny-stage">
+            <PokemonSprite
+              id={latestShiny.pokemonId}
+              name={`Shiny ${latestShiny.pokemon}`}
+              className="latest-shiny-sprite"
+            />
+          </div>
           <div className="latest-shiny-content">
             <div className="eyebrow">{t("Meest recente shiny")}</div>
             <h2>{latestShiny.pokemon}</h2>
             <p className="latest-shiny-trainer">
-              {t("Gevangen door")} <strong>{latestShiny.trainer}</strong> · {formatDate(latestShiny.date, t.locale)}
+              {t("Gevangen door")} <button type="button" className="hunter-name-button" onClick={() => onSelectHunter(latestShiny.trainer)}>{latestShiny.trainer}</button> · {formatDate(latestShiny.date, t.locale)}
             </p>
             <ShinyDetails entry={latestShiny} />
           </div>
@@ -900,7 +984,7 @@ function CollectionView({
       <section className="collection-section" id="collection">
         <div className="section-heading">
           <div>
-            <h2>{mode === "members" ? t("Teamleden") : t("TSS Shiny Showcase")}</h2>
+            <h2 className={mode === "sprites" ? "showcase-title" : undefined}>{mode === "members" ? t("Teamleden") : t("TSS Shiny Showcase")}</h2>
           </div>
         </div>
 
@@ -930,22 +1014,20 @@ function CollectionView({
               </select>
               <ChevronDown size={15} />
             </label>
-            {mode === "sprites" && (
-              <label className="select-field sort-field">
-                <select aria-label={t("Sorteren op")} value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
-                  <option value="date-desc">{t("Nieuwste eerst")}</option>
-                  <option value="date-asc">{t("Oudste eerst")}</option>
-                  <option value="rarity">{t("Zeldzaamheid · zeldzaamst eerst")}</option>
-                  <option value="encounters-desc">{t("Meeste encounters")}</option>
-                  <option value="encounters-asc">{t("Minste encounters")}</option>
-                  <option value="pokemon-id-asc">{t("Pokédexnummer oplopend")}</option>
-                  <option value="pokemon-asc">{t("Pokémon A-Z")}</option>
-                  <option value="location-asc">{t("Locatie A-Z")}</option>
-                  <option value="trainer-asc">{t("Hunter A-Z")}</option>
-                </select>
-                <ChevronDown size={15} />
-              </label>
-            )}
+            <label className="select-field sort-field">
+              <select aria-label={t("Sorteren op")} value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
+                <option value="date-desc">{t("Nieuwste eerst")}</option>
+                <option value="date-asc">{t("Oudste eerst")}</option>
+                <option value="rarity">{t("Zeldzaamheid · zeldzaamst eerst")}</option>
+                <option value="encounters-desc">{t("Meeste encounters")}</option>
+                <option value="encounters-asc">{t("Minste encounters")}</option>
+                <option value="pokemon-id-asc">{t("Pokédexnummer oplopend")}</option>
+                <option value="pokemon-asc">{t("Pokémon A-Z")}</option>
+                <option value="location-asc">{t("Locatie A-Z")}</option>
+                <option value="trainer-asc">{t("Hunter A-Z")}</option>
+              </select>
+              <ChevronDown size={15} />
+            </label>
           </div>
         </div>
 
@@ -1346,6 +1428,16 @@ function TeamStats({ shinies, members, totalEncounters, setView }) {
 function SpriteTile({ entry, onSelectHunter, showTrainer = false }) {
   const t = useT();
   const infoId = `sprite-info-${entry.id}`;
+  const [popoverLeft, setPopoverLeft] = useState(null);
+
+  function positionPopover(event) {
+    const tile = event.currentTarget;
+    const tileRect = tile.getBoundingClientRect();
+    const popoverWidth = Math.min(260, window.innerWidth - 16);
+    const desiredLeft = tileRect.left + (tileRect.width - popoverWidth) / 2;
+    const viewportLeft = Math.max(8, Math.min(desiredLeft, window.innerWidth - popoverWidth - 8));
+    setPopoverLeft(viewportLeft - tileRect.left);
+  }
 
   function handleClick(event) {
     onSelectHunter();
@@ -1353,7 +1445,7 @@ function SpriteTile({ entry, onSelectHunter, showTrainer = false }) {
   }
 
   return (
-    <article className="sprite-tile">
+    <article className="sprite-tile" onMouseEnter={positionPopover} onFocus={positionPopover}>
       <button
         className="sprite-button"
         type="button"
@@ -1373,7 +1465,7 @@ function SpriteTile({ entry, onSelectHunter, showTrainer = false }) {
           {entry.trainer}
         </button>
       )}
-      <div className="sprite-popover" id={infoId} role="tooltip">
+      <div className="sprite-popover" id={infoId} role="tooltip" style={popoverLeft === null ? undefined : { left: popoverLeft }}>
         <div className="sprite-popover-heading">
           <h3>{entry.pokemon}</h3>
         </div>
@@ -1554,7 +1646,7 @@ function DexView({
                   <span className="dex-number">#{String(pokemonId).padStart(3, "0")}</span>
                   {pokemon
                     ? <PokemonSprite id={pokemonId} name={`Shiny ${pokemon.pokemon}`} loading="lazy" />
-                    : <span className="dex-placeholder"><Sparkles size={17} /></span>}
+                    : <DexSilhouette id={pokemonId} />}
                   <span className="dex-name">{pokemon?.pokemon ?? "???"}</span>
                   {entry && <span className="dex-found"><Check size={10} /></span>}
                   {failed && <span className="dex-failed"><X size={10} /></span>}
@@ -1624,7 +1716,7 @@ function FailedShinyManager({ onChanged, reloadKey }) {
       <div className="management-section-heading">
         <div>
           <h2>{t("Gefaalde ontmoetingen")}</h2>
-          <p>{t("Gefaalde ontmoetingen verschijnen oranje in de Pokédex en tellen niet mee als gevangen.")}</p>
+          <p>{t("Gefaalde ontmoetingen verschijnen rood in de Pokédex en tellen niet mee als gevangen.")}</p>
         </div>
       </div>
       {loadError && <div className="form-message error-message" role="alert">{t("Ontmoetingen laden of verwijderen mislukt: {error}", { error: loadError })}</div>}
@@ -1859,11 +1951,10 @@ function ShinyEditor({
               {selectedPokemon && (
                 <div className="pokemon-selection-preview">
                   <PokemonSprite id={selectedPokemon.pokemonId} name={`Shiny ${selectedPokemon.name}`} loading="lazy" />
-                  <span>{selectedPokemon.pokemonId}</span>
                 </div>
               )}
               {pokemonStatus === "loading" && <p className="pokemon-load-message" role="status">{t("Pokémonlijst laden uit PokéAPI…")}</p>}
-              {pokemonStatus === "ready" && <p className="pokemon-load-message" id="pokemon-help">{t("Kies een suggestie; het Pokémon-ID wordt automatisch ingevuld.")}</p>}
+              {pokemonStatus === "ready" && <p className="pokemon-load-message" id="pokemon-help">{t("Kies een Pokémon uit de PokéAPI-suggesties.")}</p>}
               {pokemonStatus === "error" && (
                 <div className="pokemon-load-error" role="alert">
                   <span>{t("Pokémonlijst laden mislukt: {error}", { error: pokemonError })}</span>
@@ -1872,10 +1963,6 @@ function ShinyEditor({
               )}
               {selectionError && <p className="field-error" role="alert">{selectionError}</p>}
             </div>
-            <label className="form-field pokemon-id-field">
-              <span>{t("Pokémon-ID")}</span>
-              <input aria-label={t("Pokémon-ID")} value={form.pokemonId} placeholder={t("Automatisch")} readOnly required />
-            </label>
             {isSuperAdmin ? (
               <>
                 <label className="form-field">
@@ -1909,7 +1996,7 @@ function ShinyEditor({
                     setForm((current) => ({
                       ...current,
                       result,
-                      date: result === "failed" ? "" : current.date || getLocalDate(),
+                      date: result === "failed" ? "" : current.date,
                     }));
                   }}
                 >
@@ -1989,6 +2076,7 @@ function ShinyEditor({
 
 function AdminView({ onApproved, onFailedEncountersChanged, memberPreferences, onPreferencesChanged, onTeamMembersChanged }) {
   const t = useT();
+  const editorHeadingRef = useRef(null);
   const [authState, setAuthState] = useState("loading");
   const [adminUser, setAdminUser] = useState(null);
   const [failedEncountersReloadKey, setFailedEncountersReloadKey] = useState(0);
@@ -3021,7 +3109,7 @@ function AdminView({ onApproved, onFailedEncountersChanged, memberPreferences, o
           )}
           {(adminUser.role !== "super_admin" ? !requestLoading : superAdminSection === "shinies") && (
             <section className="admin-management-section">
-              <div className="management-section-heading">
+              <div className="management-section-heading" ref={editorHeadingRef}>
                 <div>
                   <h2>{editingEntry ? t("Shiny wijzigen") : t("Shiny toevoegen")}</h2>
                   <p>{t(adminUser.role === "super_admin" ? "Superadmin: je kunt alle shinies beheren." : "Nieuwe shinies worden aan jouw account gekoppeld.")}</p>
@@ -3113,7 +3201,13 @@ function AdminView({ onApproved, onFailedEncountersChanged, memberPreferences, o
                                 {ownMemberPreference?.favorite_shiny_id === entry.id ? t("Favoriet") : t("Favoriet maken")}
                               </button>
                             )}
-                          <button type="button" className="secondary-button" onClick={() => setEditingEntry(entry)}>
+                          <button type="button" className="secondary-button" onClick={() => {
+                            setEditingEntry(entry);
+                            editorHeadingRef.current?.scrollIntoView({
+                              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+                              block: "start",
+                            });
+                          }}>
                             <Pencil size={14} /> {t("Wijzigen")}
                           </button>
                           <button type="button" className="reject-button" onClick={() => deleteShiny(entry)}>
