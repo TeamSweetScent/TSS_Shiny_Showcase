@@ -1,0 +1,5 @@
+[functions.reset-member-password]
+verify_jwt = true
+
+[functions.delete-team-member]
+verify_jwt = true
